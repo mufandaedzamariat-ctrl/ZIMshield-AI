@@ -1,13 +1,15 @@
+import csv
+import io
 import sqlite3
 import json
 from datetime import datetime, timezone
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Literal, Optional
 import numpy as np
 from sklearn.ensemble import IsolationForest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ValidationError
 
 app = FastAPI(title="ZimShield AI - Sovereign SOC & Incident Correlation Engine")
 
@@ -19,6 +21,8 @@ app.add_middleware(
 )
 
 DB_PATH = "zimshield_telemetry.db"
+MAX_IMPORT_BYTES = 5 * 1024 * 1024
+MAX_IMPORT_RECORDS = 1000
 
 def init_db():
     conn = sqlite3.connect(DB_PATH)
@@ -38,6 +42,17 @@ def init_db():
             anomaly_score REAL,
             severity TEXT,
             description TEXT
+        )
+    """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS incidents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            telemetry_id INTEGER NOT NULL UNIQUE,
+            status TEXT NOT NULL DEFAULT 'OPEN'
+                CHECK (status IN ('OPEN', 'INVESTIGATING', 'CONTAINED', 'RESOLVED')),
+            notes TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
         )
     """)
     conn.commit()
@@ -145,15 +160,52 @@ SCENARIOS = {
 }
 
 class LogInput(BaseModel):
-    source_node: str
-    target_node: str
-    event_type: str
-    bytes_transferred: int
-    failed_logins: int
-    privilege_level: int
-    mitre_tactic: str
-    mitre_technique: str
-    description: str
+    timestamp: Optional[str] = None
+    source_node: str = Field(min_length=1, max_length=255)
+    target_node: str = Field(min_length=1, max_length=255)
+    event_type: str = Field(min_length=1, max_length=255)
+    bytes_transferred: int = Field(ge=0)
+    failed_logins: int = Field(ge=0)
+    privilege_level: int = Field(ge=0, le=3)
+    mitre_tactic: str = Field(default="Unmapped", max_length=255)
+    mitre_technique: str = Field(default="Unmapped", max_length=255)
+    description: str = Field(default="Imported telemetry event.", max_length=2000)
+
+class IncidentUpdate(BaseModel):
+    status: Literal["OPEN", "INVESTIGATING", "CONTAINED", "RESOLVED"]
+    notes: str = Field(max_length=5000)
+
+def ingest_events(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    inserted = []
+    for event in events:
+        score, severity = score_event(
+            event["bytes_transferred"],
+            event["failed_logins"],
+            event["privilege_level"]
+        )
+        timestamp = event.get("timestamp") or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        cur.execute("""
+            INSERT INTO telemetry_logs
+            (timestamp, source_node, target_node, event_type, bytes_transferred, failed_logins,
+             privilege_level, mitre_tactic, mitre_technique, anomaly_score, severity, description)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            timestamp, event["source_node"], event["target_node"], event["event_type"],
+            event["bytes_transferred"], event["failed_logins"], event["privilege_level"],
+            event["mitre_tactic"], event["mitre_technique"], score, severity, event["description"]
+        ))
+        inserted.append({
+            "id": cur.lastrowid,
+            **event,
+            "anomaly_score": score,
+            "severity": severity,
+            "timestamp": timestamp
+        })
+    conn.commit()
+    conn.close()
+    return inserted
 
 @app.get("/", response_class=HTMLResponse)
 def serve_dashboard():
@@ -163,25 +215,77 @@ def serve_dashboard():
 @app.post("/api/simulate/{scenario_name}")
 def simulate_attack(scenario_name: str):
     events = SCENARIOS.get(scenario_name, SCENARIOS["normal_baseline"])
-    conn = sqlite3.connect(DB_PATH)
-    cur = conn.cursor()
-    inserted = []
-    for ev in events:
-        score, severity = score_event(ev["bytes_transferred"], ev["failed_logins"], ev["privilege_level"])
-        ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-        cur.execute("""
-            INSERT INTO telemetry_logs 
-            (timestamp, source_node, target_node, event_type, bytes_transferred, failed_logins, 
-             privilege_level, mitre_tactic, mitre_technique, anomaly_score, severity, description)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            ts, ev["source_node"], ev["target_node"], ev["event_type"],
-            ev["bytes_transferred"], ev["failed_logins"], ev["privilege_level"],
-            ev["mitre_tactic"], ev["mitre_technique"], score, severity, ev["description"]
-        ))
-        inserted.append({**ev, "anomaly_score": score, "severity": severity, "timestamp": ts})
-    conn.commit()
-    conn.close()
+    inserted = ingest_events(events)
+    return {"status": "ingested", "count": len(inserted), "events": inserted}
+
+@app.post("/api/telemetry/import")
+async def import_telemetry(request: Request):
+    media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if media_type not in ("text/csv", "application/json"):
+        raise HTTPException(status_code=415, detail="Upload a CSV or JSON telemetry file.")
+
+    body_parts = []
+    body_size = 0
+    async for chunk in request.stream():
+        body_size += len(chunk)
+        if body_size > MAX_IMPORT_BYTES:
+            raise HTTPException(status_code=413, detail="Telemetry files must be 5 MB or smaller.")
+        body_parts.append(chunk)
+    if body_size == 0:
+        raise HTTPException(status_code=400, detail="The uploaded telemetry file is empty.")
+
+    try:
+        text = b"".join(body_parts).decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=400, detail="Telemetry files must use UTF-8 encoding.") from exc
+
+    try:
+        if media_type == "application/json":
+            records = json.loads(text)
+            if isinstance(records, dict):
+                records = records.get("events")
+            if not isinstance(records, list):
+                raise HTTPException(status_code=400, detail="JSON must contain an array of event objects.")
+        else:
+            reader = csv.DictReader(io.StringIO(text))
+            if not reader.fieldnames:
+                raise HTTPException(status_code=400, detail="The CSV file needs a header row.")
+            headers = [header.strip() for header in reader.fieldnames]
+            if any(not header for header in headers) or len(headers) != len(set(headers)):
+                raise HTTPException(status_code=400, detail="CSV headers must be non-empty and unique.")
+            reader.fieldnames = headers
+            records = list(reader)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail="The JSON file is not valid JSON.") from exc
+    except csv.Error as exc:
+        raise HTTPException(status_code=400, detail="The CSV file could not be parsed.") from exc
+
+    if not records:
+        raise HTTPException(status_code=400, detail="The telemetry file contains no event records.")
+    if len(records) > MAX_IMPORT_RECORDS:
+        raise HTTPException(status_code=413, detail="Import up to 1,000 telemetry records at a time.")
+
+    events = []
+    for record_number, record in enumerate(records, start=1):
+        if not isinstance(record, dict):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Record {record_number} must be an event object; no records were imported."
+            )
+        try:
+            event = LogInput(**record)
+        except ValidationError as exc:
+            fields = ", ".join(
+                f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
+                for error in exc.errors()
+            )
+            raise HTTPException(
+                status_code=422,
+                detail=f"Record {record_number} is invalid ({fields}); no records were imported."
+            ) from exc
+        events.append(event.dict())
+
+    inserted = ingest_events(events)
     return {"status": "ingested", "count": len(inserted), "events": inserted}
 
 @app.get("/api/dashboard-data")
@@ -237,7 +341,72 @@ def get_dashboard_data():
 def reset_demo():
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
+    cur.execute("DELETE FROM incidents")
     cur.execute("DELETE FROM telemetry_logs")
     conn.commit()
     conn.close()
     return {"status": "cleared"}
+
+@app.get("/api/incidents")
+def get_incidents():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT i.id, i.telemetry_id, i.status, i.notes, i.created_at, i.updated_at,
+               t.timestamp, t.source_node, t.target_node, t.event_type,
+               t.mitre_tactic, t.mitre_technique, t.anomaly_score, t.severity,
+               t.description
+        FROM incidents i
+        JOIN telemetry_logs t ON t.id = i.telemetry_id
+        ORDER BY i.updated_at DESC, i.id DESC
+    """)
+    incidents = [dict(row) for row in cur.fetchall()]
+    conn.close()
+    return {"incidents": incidents}
+
+@app.post("/api/incidents/{telemetry_id}", status_code=201)
+def create_incident(telemetry_id: int):
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute("SELECT id FROM telemetry_logs WHERE id = ?", (telemetry_id,))
+    if cur.fetchone() is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Telemetry alert not found.")
+
+    cur.execute("SELECT id FROM incidents WHERE telemetry_id = ?", (telemetry_id,))
+    if cur.fetchone() is not None:
+        conn.close()
+        raise HTTPException(status_code=409, detail="An incident case already exists for this alert.")
+
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    try:
+        cur.execute(
+            "INSERT INTO incidents (telemetry_id, created_at, updated_at) VALUES (?, ?, ?)",
+            (telemetry_id, now, now)
+        )
+        incident_id = cur.lastrowid
+        conn.commit()
+    except sqlite3.IntegrityError as exc:
+        conn.close()
+        raise HTTPException(status_code=409, detail="An incident case already exists for this alert.") from exc
+    conn.close()
+    return {"id": incident_id, "telemetry_id": telemetry_id, "status": "OPEN"}
+
+@app.patch("/api/incidents/{incident_id}")
+def update_incident(incident_id: int, update: IncidentUpdate):
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute("SELECT id FROM incidents WHERE id = ?", (incident_id,))
+    if cur.fetchone() is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Incident case not found.")
+
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    cur.execute(
+        "UPDATE incidents SET status = ?, notes = ?, updated_at = ? WHERE id = ?",
+        (update.status, update.notes, now, incident_id)
+    )
+    conn.commit()
+    conn.close()
+    return {"id": incident_id, "status": update.status, "notes": update.notes, "updated_at": now}

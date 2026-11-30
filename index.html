@@ -37,6 +37,17 @@
     .btn-danger { background: rgba(239, 68, 68, 0.18); border-color: var(--danger); color: #fca5a5; }
     .btn-warn { background: rgba(245, 158, 11, 0.18); border-color: var(--warn); color: #fcd34d; }
     .btn-primary { background: var(--accent); color: #052e16; border: none; }
+    .controls-hint { flex-basis: 100%; color: var(--muted); font-size: 11px; }
+    .security-notice {
+      display: none; position: fixed; top: 16px; right: 16px; z-index: 100;
+      width: min(440px, calc(100vw - 32px)); align-items: flex-start; gap: 12px;
+      padding: 14px; background: var(--panel); border: 1px solid var(--info);
+      border-radius: 9px; box-shadow: 0 12px 32px rgba(0,0,0,0.4);
+    }
+    .security-notice.warning { border-color: var(--danger); }
+    .security-notice strong { display: block; margin-bottom: 5px; }
+    .security-notice p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .security-notice button { flex-shrink: 0; padding: 5px 8px; font-size: 11px; }
     .grid {
       display: grid; grid-template-columns: 1.4fr 1fr; gap: 20px; padding: 20px 28px;
     }
@@ -44,7 +55,7 @@
       background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px;
     }
     .card h3 { margin: 0 0 12px 0; font-size: 15px; color: #e5e7eb; display: flex; justify-content: space-between; }
-    #network-graph { height: 430px; background: #090d16; border-radius: 8px; border: 1px solid var(--border); }
+    #network-graph { height: 520px; background: #090d16; border-radius: 8px; border: 1px solid var(--border); }
     .stats-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
     .stat-box { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
     .stat-box span { font-size: 12px; color: var(--muted); display: block; }
@@ -56,6 +67,36 @@
     .log-item.CRITICAL { border-left-color: var(--danger); }
     .log-item.HIGH { border-left-color: var(--warn); }
     .log-meta { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+    .feed-filters {
+      display: grid; grid-template-columns: minmax(180px, 2fr) minmax(130px, 1fr) minmax(130px, 1fr) auto;
+      gap: 8px; margin-bottom: 8px;
+    }
+    .feed-filters input, .feed-filters select {
+      min-width: 0; padding: 9px; color: var(--text); background: #090d16;
+      border: 1px solid var(--border); border-radius: 6px; font-size: 12px;
+    }
+    .feed-count { color: var(--muted); font-size: 11px; margin-bottom: 10px; }
+    .incident-workspace { grid-column: 1 / -1; }
+    .incident-list { display: flex; flex-direction: column; gap: 12px; }
+    .incident-card { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
+    .incident-heading { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; margin-bottom: 8px; }
+    .incident-meta { color: var(--muted); font-size: 12px; margin: 6px 0 10px; }
+    .incident-fields { display: grid; grid-template-columns: minmax(160px, 1fr) 2fr auto; gap: 10px; align-items: start; }
+    .incident-fields select, .incident-fields textarea {
+      width: 100%; padding: 9px; color: var(--text); background: #090d16;
+      border: 1px solid var(--border); border-radius: 6px; font-size: 13px;
+    }
+    .incident-fields textarea { min-height: 62px; resize: vertical; }
+    .incident-empty { color: var(--muted); font-size: 13px; padding: 16px 0; }
+    .case-action { margin-top: 9px; padding: 6px 10px; font-size: 12px; }
+    @media (max-width: 760px) {
+      header { align-items: flex-start; gap: 10px; flex-direction: column; }
+      .grid { grid-template-columns: 1fr; padding: 14px; }
+      .incident-workspace { grid-column: auto; }
+      .incident-fields { grid-template-columns: 1fr; }
+      .feed-filters { grid-template-columns: 1fr 1fr; }
+      .stats-row { grid-template-columns: 1fr; }
+    }
     .modal {
       display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75);
       align-items: center; justify-content: center; z-index: 50;
@@ -86,15 +127,26 @@
   <button class="btn-danger" onclick="simulate('ransomware_chain')">Simulate: Ministry Ransomware Chain</button>
   <button class="btn-warn" onclick="simulate('citizen_portal_breach')">Simulate: e-Gov Portal Data Breach</button>
   <button onclick="simulate('normal_baseline')">Inject Normal Baseline Traffic</button>
+  <button onclick="document.getElementById('telemetry-file').click()">Import Telemetry CSV/JSON</button>
+  <input id="telemetry-file" type="file" accept=".csv,.json,text/csv,application/json" hidden onchange="importTelemetry(this)">
   <button class="btn-primary" onclick="openBreachReport()">Generate 24h POTRAZ / zwCIRT Report</button>
   <button onclick="resetDemo()" style="margin-left:auto;">Reset Sandbox</button>
+  <span class="controls-hint">Import normalized CSV/JSON exports. Required fields: source_node, target_node, event_type, bytes_transferred, failed_logins, privilege_level. This starter version does not monitor systems continuously.</span>
+</div>
+
+<div class="security-notice" id="security-notice" role="status" aria-live="polite">
+  <div>
+    <strong id="security-notice-title"></strong>
+    <p id="security-notice-message"></p>
+  </div>
+  <button onclick="hideSecurityNotice()">Dismiss</button>
 </div>
 
 <div class="grid">
   <div class="card">
     <h3>
       <span>Live Incident Correlation & Attack Path Graph</span>
-      <span style="font-size:12px; color:var(--muted);">Click & drag nodes to inspect</span>
+      <span style="font-size:12px; color:var(--muted);">Hover for details · Drag to rearrange</span>
     </h3>
     <div class="stats-row">
       <div class="stat-box"><span>Ingested Telemetry Events</span><strong id="stat-total">0</strong></div>
@@ -106,7 +158,28 @@
 
   <div class="card">
     <h3><span>AI Anomaly Triage & MITRE ATT&CK Feed</span></h3>
+    <div class="feed-filters">
+      <input id="alert-search" type="search" placeholder="Search events, assets, MITRE..." aria-label="Search alerts" oninput="renderLogFeed()">
+      <select id="severity-filter" aria-label="Filter by severity" onchange="renderLogFeed()">
+        <option value="ALL">All severities</option>
+        <option value="CRITICAL">Critical</option>
+        <option value="HIGH">High</option>
+        <option value="MEDIUM">Medium</option>
+        <option value="LOW">Low</option>
+      </select>
+      <select id="time-filter" aria-label="Filter by time range" onchange="renderLogFeed()">
+        <option value="ALL">All time</option>
+        <option value="24">Last 24 hours</option>
+        <option value="168">Last 7 days</option>
+      </select>
+      <button onclick="clearAlertFilters()">Clear</button>
+    </div>
+    <div class="feed-count" id="feed-count" aria-live="polite"></div>
     <div class="log-list" id="log-feed"></div>
+  </div>
+  <div class="card incident-workspace">
+    <h3><span>Incident Case Management</span><span id="incident-count" style="font-size:12px; color:var(--muted);">0 cases</span></h3>
+    <div class="incident-list" id="incident-list"></div>
   </div>
 </div>
 
@@ -123,10 +196,95 @@
 
 <script>
   let latestData = null;
+  let latestIncidents = [];
+  let network = null;
+
+  function graphNodeLabel(label) {
+    const words = label.replace(/_/g, ' ').split(/\s+/);
+    const lines = [];
+    let line = '';
+    words.forEach(word => {
+      if (line && `${line} ${word}`.length > 16) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = line ? `${line} ${word}` : word;
+      }
+    });
+    if (line) lines.push(line);
+    return lines.join('\n');
+  }
+
+  async function responseError(response) {
+    try {
+      const body = await response.json();
+      if (typeof body.detail === 'string') return body.detail;
+      if (body.detail && body.detail.message) return body.detail.message;
+      return `Request failed (${response.status})`;
+    } catch {
+      return `Request failed (${response.status})`;
+    }
+  }
 
   async function simulate(type) {
-    await fetch(`/api/simulate/${type}`, { method: 'POST' });
+    const response = await fetch(`/api/simulate/${type}`, { method: 'POST' });
+    if (!response.ok) throw new Error(await responseError(response));
+    const result = await response.json();
     await refreshDashboard();
+    if (type !== 'normal_baseline') showSecurityNotice(result.events, 'simulated demo events');
+  }
+
+  async function importTelemetry(input) {
+    const file = input.files[0];
+    if (!file) return;
+
+    try {
+      const lowerName = file.name.toLowerCase();
+      const contentType = lowerName.endsWith('.csv') ? 'text/csv'
+        : (lowerName.endsWith('.json') ? 'application/json' : null);
+      if (!contentType) throw new Error('Choose a .csv or .json file.');
+
+      const response = await fetch('/api/telemetry/import', {
+        method: 'POST',
+        headers: { 'Content-Type': contentType },
+        body: file
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const result = await response.json();
+      await refreshDashboard();
+      showSecurityNotice(result.events, 'imported telemetry');
+    } catch (error) {
+      alert(`Telemetry import failed: ${error.message}`);
+    } finally {
+      input.value = '';
+    }
+  }
+
+  function showSecurityNotice(events, source) {
+    const alerts = events.filter(event => event.severity === 'HIGH' || event.severity === 'CRITICAL');
+    const notice = document.getElementById('security-notice');
+    const title = document.getElementById('security-notice-title');
+    const message = document.getElementById('security-notice-message');
+    const affectedAssets = [...new Set(alerts.map(event => event.target_node))];
+
+    if (alerts.length > 0) {
+      title.textContent = `Potential threat activity detected (${alerts.length})`;
+      message.textContent = `${alerts.length} HIGH/CRITICAL anomaly alert(s) from ${source}. Affected assets: ${affectedAssets.join(', ')}. These are indicators, not proof of compromise; review the alert feed.`;
+      notice.className = 'security-notice warning';
+      notice.setAttribute('role', 'alert');
+      notice.setAttribute('aria-live', 'assertive');
+    } else {
+      title.textContent = `${events.length} telemetry event(s) processed`;
+      message.textContent = `No HIGH/CRITICAL anomaly scores in this batch. This does not confirm that the monitored systems are safe.`;
+      notice.className = 'security-notice';
+      notice.setAttribute('role', 'status');
+      notice.setAttribute('aria-live', 'polite');
+    }
+    notice.style.display = 'flex';
+  }
+
+  function hideSecurityNotice() {
+    document.getElementById('security-notice').style.display = 'none';
   }
 
   async function resetDemo() {
@@ -135,9 +293,16 @@
   }
 
   async function refreshDashboard() {
-    const res = await fetch('/api/dashboard-data');
+    const [res, incidentRes] = await Promise.all([
+      fetch('/api/dashboard-data'),
+      fetch('/api/incidents')
+    ]);
+    if (!res.ok) throw new Error(await responseError(res));
+    if (!incidentRes.ok) throw new Error(await responseError(incidentRes));
     const data = await res.json();
+    const incidentData = await incidentRes.json();
     latestData = data;
+    latestIncidents = incidentData.incidents;
 
     document.getElementById('stat-total').innerText = data.stats.total_events;
     document.getElementById('stat-crit').innerText = data.stats.critical_alerts;
@@ -150,9 +315,113 @@
       pEl.style.color = "var(--accent)";
     }
 
-    // Render Log Feed
+    renderLogFeed();
+    renderIncidents();
+
+    // Render vis-network Graph
+    const nodes = new vis.DataSet(data.nodes.map(n => ({
+      id: n.id,
+      label: graphNodeLabel(n.label),
+      title: `${n.label}\n${n.severity} · Risk ${n.risk}%`,
+      shape: 'dot',
+      size: n.severity === 'CRITICAL' ? 26 : (n.severity === 'HIGH' ? 22 : 18),
+      borderWidth: n.severity === 'CRITICAL' ? 4 : 2,
+      font: { color: '#e5e7eb', size: 12, face: 'Segoe UI' },
+      color: {
+        background: n.severity === 'CRITICAL' ? '#7f1d1d' : (n.severity === 'HIGH' ? '#78350f' : '#1e293b'),
+        border: n.severity === 'CRITICAL' ? '#ef4444' : (n.severity === 'HIGH' ? '#f59e0b' : '#10b981')
+      }
+    })));
+
+    const severityRank = { LOW: 1, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
+    const groupedEdges = new Map();
+    data.edges.forEach(edge => {
+      const key = `${edge.from}\u0000${edge.to}`;
+      let group = groupedEdges.get(key);
+      if (!group) {
+        group = {
+          from: edge.from,
+          to: edge.to,
+          count: 0,
+          severity: edge.severity,
+          techniques: new Set(),
+          descriptions: new Set()
+        };
+        groupedEdges.set(key, group);
+      }
+      group.count += 1;
+      group.techniques.add(edge.label.split(' ')[0]);
+      group.descriptions.add(edge.title);
+      if (severityRank[edge.severity] > severityRank[group.severity]) {
+        group.severity = edge.severity;
+      }
+    });
+
+    const edges = new vis.DataSet(Array.from(groupedEdges.values()).map(edge => {
+      const techniques = Array.from(edge.techniques);
+      const countLabel = edge.count > 1 ? ` · ${edge.count} events` : '';
+      return {
+      from: edge.from,
+      to: edge.to,
+      label: `${techniques.join(', ')}${countLabel}`,
+      title: `${techniques.join(', ')}${countLabel}\n${Array.from(edge.descriptions).join('\n')}`,
+      arrows: 'to',
+      width: Math.min(1 + edge.count, 3),
+      font: { color: '#cbd5e1', size: 10, strokeWidth: 3, strokeColor: '#090d16' },
+      color: {
+        color: edge.severity === 'CRITICAL' ? '#ef4444' : (edge.severity === 'HIGH' ? '#f59e0b' : '#38bdf8')
+      }
+    };
+    }));
+
+    if (network) network.destroy();
+    network = new vis.Network(document.getElementById('network-graph'), { nodes, edges }, {
+      layout: { improvedLayout: true },
+      interaction: { hover: true, tooltipDelay: 150 },
+      physics: {
+        stabilization: { iterations: 300 },
+        barnesHut: {
+          gravitationalConstant: -9000,
+          centralGravity: 0.15,
+          springLength: 190,
+          springConstant: 0.04,
+          damping: 0.18
+        }
+      }
+    });
+  }
+
+  function renderLogFeed() {
     const feed = document.getElementById('log-feed');
-    feed.innerHTML = data.logs.map(l => `
+    const count = document.getElementById('feed-count');
+    const logs = latestData ? latestData.logs : [];
+    const query = document.getElementById('alert-search').value.trim().toLowerCase();
+    const severity = document.getElementById('severity-filter').value;
+    const timeRangeHours = document.getElementById('time-filter').value;
+    const cutoff = timeRangeHours === 'ALL'
+      ? null
+      : Date.now() - Number(timeRangeHours) * 60 * 60 * 1000;
+    const incidentByTelemetry = new Map(latestIncidents.map(i => [i.telemetry_id, i]));
+    const filteredLogs = logs.filter(log => {
+      if (severity !== 'ALL' && log.severity !== severity) return false;
+      if (query) {
+        const searchable = [
+          log.source_node, log.target_node, log.event_type, log.mitre_tactic,
+          log.mitre_technique, log.description, log.severity
+        ].join(' ').toLowerCase();
+        if (!searchable.includes(query)) return false;
+      }
+      if (cutoff !== null) {
+        const timestamp = Date.parse(log.timestamp.replace(' ', 'T').replace(' UTC', 'Z'));
+        if (!Number.isFinite(timestamp) || timestamp < cutoff) return false;
+      }
+      return true;
+    });
+
+    count.textContent = `Showing ${filteredLogs.length} of ${logs.length} alerts (latest 30)`;
+    feed.innerHTML = filteredLogs.map(l => {
+      const incident = incidentByTelemetry.get(l.id);
+      return `
       <div class="log-item ${l.severity}">
         <div class="log-meta">
           <span><strong>${l.severity}</strong> &bull; AI Risk Score: ${l.anomaly_score}%</span>
@@ -161,34 +430,113 @@
         <div style="font-weight:600; margin-bottom:3px;">${l.source_node} &rarr; ${l.target_node} (${l.event_type})</div>
         <div style="color:#93c5fd; font-size:12px; margin-bottom:4px;">MITRE: ${l.mitre_tactic} | ${l.mitre_technique}</div>
         <div style="color:var(--muted); font-size:12px;">${l.description}</div>
+        ${incident
+          ? `<button class="case-action" disabled>Case #${incident.id} created</button>`
+          : `<button class="case-action" onclick="createIncident(${l.id})">Create incident case</button>`}
       </div>
-    `).join('');
+    `;
+    }).join('');
+    if (filteredLogs.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'incident-empty';
+      empty.textContent = logs.length === 0 ? 'No alerts available yet.' : 'No alerts match these filters.';
+      feed.appendChild(empty);
+    }
+  }
 
-    // Render vis-network Graph
-    const nodes = new vis.DataSet(data.nodes.map(n => ({
-      id: n.id,
-      label: `${n.label}\n[Risk: ${n.risk}%]`,
-      shape: 'box',
-      margin: 10,
-      font: { color: '#ffffff', size: 13 },
-      color: {
-        background: n.severity === 'CRITICAL' ? '#7f1d1d' : (n.severity === 'HIGH' ? '#78350f' : '#1e293b'),
-        border: n.severity === 'CRITICAL' ? '#ef4444' : (n.severity === 'HIGH' ? '#f59e0b' : '#10b981')
-      }
-    })));
+  function clearAlertFilters() {
+    document.getElementById('alert-search').value = '';
+    document.getElementById('severity-filter').value = 'ALL';
+    document.getElementById('time-filter').value = 'ALL';
+    renderLogFeed();
+  }
 
-    const edges = new vis.DataSet(data.edges.map(e => ({
-      from: e.from,
-      to: e.to,
-      label: e.label,
-      arrows: 'to',
-      font: { color: '#cbd5e1', size: 11, strokeWidth: 0 },
-      color: { color: e.severity === 'CRITICAL' ? '#ef4444' : '#38bdf8' }
-    })));
+  function renderIncidents() {
+    const list = document.getElementById('incident-list');
+    const count = document.getElementById('incident-count');
+    count.textContent = `${latestIncidents.length} ${latestIncidents.length === 1 ? 'case' : 'cases'}`;
+    list.replaceChildren();
+    if (latestIncidents.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'incident-empty';
+      empty.textContent = 'No cases yet. Create a case from an alert in the triage feed.';
+      list.appendChild(empty);
+      return;
+    }
 
-    new vis.Network(document.getElementById('network-graph'), { nodes, edges }, {
-      physics: { stabilization: true, barnesHut: { gravitationalConstant: -4000 } }
+    latestIncidents.forEach(incident => {
+      const card = document.createElement('article');
+      card.className = 'incident-card';
+
+      const heading = document.createElement('div');
+      heading.className = 'incident-heading';
+      const title = document.createElement('strong');
+      title.textContent = `Case #${incident.id}: ${incident.event_type} - ${incident.target_node}`;
+      const severity = document.createElement('span');
+      severity.textContent = `${incident.severity} · ${incident.anomaly_score}% risk`;
+      heading.append(title, severity);
+
+      const meta = document.createElement('div');
+      meta.className = 'incident-meta';
+      meta.textContent = `${incident.source_node} → ${incident.target_node} · ${incident.mitre_technique} · Created ${incident.created_at} · Updated ${incident.updated_at}`;
+
+      const fields = document.createElement('div');
+      fields.className = 'incident-fields';
+      const status = document.createElement('select');
+      status.setAttribute('aria-label', `Status for incident ${incident.id}`);
+      [
+        ['OPEN', 'Open'],
+        ['INVESTIGATING', 'Investigating'],
+        ['CONTAINED', 'Contained'],
+        ['RESOLVED', 'Resolved']
+      ].forEach(([value, label]) => {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = label;
+        status.appendChild(option);
+      });
+      status.value = incident.status;
+
+      const notes = document.createElement('textarea');
+      notes.setAttribute('aria-label', `Analyst notes for incident ${incident.id}`);
+      notes.placeholder = 'Add investigation notes or handoff details...';
+      notes.maxLength = 5000;
+      notes.value = incident.notes;
+
+      const save = document.createElement('button');
+      save.className = 'btn-primary';
+      save.textContent = 'Save updates';
+      save.addEventListener('click', () => saveIncident(incident.id, status.value, notes.value, save));
+      fields.append(status, notes, save);
+      card.append(heading, meta, fields);
+      list.appendChild(card);
     });
+  }
+
+  async function createIncident(telemetryId) {
+    try {
+      const response = await fetch(`/api/incidents/${telemetryId}`, { method: 'POST' });
+      if (!response.ok) throw new Error(await responseError(response));
+      await refreshDashboard();
+    } catch (error) {
+      alert(`Could not create incident case: ${error.message}`);
+    }
+  }
+
+  async function saveIncident(incidentId, status, notes, button) {
+    button.disabled = true;
+    try {
+      const response = await fetch(`/api/incidents/${incidentId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status, notes })
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      await refreshDashboard();
+    } catch (error) {
+      alert(`Could not save incident updates: ${error.message}`);
+      button.disabled = false;
+    }
   }
 
   function openBreachReport() {
