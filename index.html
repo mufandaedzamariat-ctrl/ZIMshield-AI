@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ZimShield AI | Sovereign SOC & Incident Correlation</title>
+  <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --border: #1f2937;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #10b981;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+      --info: #3b82f6;
+    }
+    * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 16px 28px; background: var(--panel); border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .badge {
+      background: rgba(16, 185, 129, 0.15); color: var(--accent);
+      border: 1px solid var(--accent); padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    }
+    .controls { display: flex; gap: 10px; flex-wrap: wrap; padding: 16px 28px; background: #0f172a; border-bottom: 1px solid var(--border); }
+    button {
+      padding: 9px 16px; border-radius: 6px; border: 1px solid var(--border);
+      background: var(--panel); color: var(--text); cursor: pointer; font-weight: 600; font-size: 13px;
+    }
+    button:hover { border-color: var(--accent); }
+    .btn-danger { background: rgba(239, 68, 68, 0.18); border-color: var(--danger); color: #fca5a5; }
+    .btn-warn { background: rgba(245, 158, 11, 0.18); border-color: var(--warn); color: #fcd34d; }
+    .btn-primary { background: var(--accent); color: #052e16; border: none; }
+    .grid {
+      display: grid; grid-template-columns: 1.4fr 1fr; gap: 20px; padding: 20px 28px;
+    }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px;
+    }
+    .card h3 { margin: 0 0 12px 0; font-size: 15px; color: #e5e7eb; display: flex; justify-content: space-between; }
+    #network-graph { height: 430px; background: #090d16; border-radius: 8px; border: 1px solid var(--border); }
+    .stats-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+    .stat-box { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+    .stat-box span { font-size: 12px; color: var(--muted); display: block; }
+    .stat-box strong { font-size: 22px; margin-top: 4px; display: block; }
+    .log-list { max-height: 430px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+    .log-item {
+      background: #0f172a; border-left: 4px solid var(--info); padding: 10px 12px; border-radius: 6px; font-size: 13px;
+    }
+    .log-item.CRITICAL { border-left-color: var(--danger); }
+    .log-item.HIGH { border-left-color: var(--warn); }
+    .log-meta { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+    .modal {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75);
+      align-items: center; justify-content: center; z-index: 50;
+    }
+    .modal-content {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      width: 640px; max-width: 92vw; padding: 24px;
+    }
+    pre {
+      background: #090d16; padding: 14px; border-radius: 6px; overflow-x: auto;
+      font-size: 12px; color: #d1fae5; border: 1px solid var(--border); white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <h2 style="margin:0; font-size:18px;">ZimShield AI</h2>
+    <span class="badge">100% On-Premise / Sovereign Zimbabwe SOC</span>
+  </div>
+  <div style="font-size:12px; color:var(--muted);">
+    Aligned with CDPA [Cap 12:07] &bull; SI 155 of 2024 &bull; MITRE ATT&CK
+  </div>
+</header>
+
+<div class="controls">
+  <button class="btn-danger" onclick="simulate('ransomware_chain')">Simulate: Ministry Ransomware Chain</button>
+  <button class="btn-warn" onclick="simulate('citizen_portal_breach')">Simulate: e-Gov Portal Data Breach</button>
+  <button onclick="simulate('normal_baseline')">Inject Normal Baseline Traffic</button>
+  <button class="btn-primary" onclick="openBreachReport()">Generate 24h POTRAZ / zwCIRT Report</button>
+  <button onclick="resetDemo()" style="margin-left:auto;">Reset Sandbox</button>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <h3>
+      <span>Live Incident Correlation & Attack Path Graph</span>
+      <span style="font-size:12px; color:var(--muted);">Click & drag nodes to inspect</span>
+    </h3>
+    <div class="stats-row">
+      <div class="stat-box"><span>Ingested Telemetry Events</span><strong id="stat-total">0</strong></div>
+      <div class="stat-box"><span>AI High/Critical Alerts</span><strong id="stat-crit" style="color:var(--danger);">0</strong></div>
+      <div class="stat-box"><span>SI 155 24h Notice Status</span><strong id="stat-potraz" style="color:var(--accent);">CLEAR</strong></div>
+    </div>
+    <div id="network-graph"></div>
+  </div>
+
+  <div class="card">
+    <h3><span>AI Anomaly Triage & MITRE ATT&CK Feed</span></h3>
+    <div class="log-list" id="log-feed"></div>
+  </div>
+</div>
+
+<div class="modal" id="report-modal">
+  <div class="modal-content">
+    <h3 style="margin-top:0;">Statutory Breach Notification Draft (CDPA / SI 155 of 2024)</h3>
+    <p style="font-size:13px; color:var(--muted);">Auto-generated within the mandatory 24-hour reporting window for submission to POTRAZ & zwCIRT:</p>
+    <pre id="report-text"></pre>
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
+      <button onclick="document.getElementById('report-modal').style.display='none'">Close</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  let latestData = null;
+
+  async function simulate(type) {
+    await fetch(`/api/simulate/${type}`, { method: 'POST' });
+    await refreshDashboard();
+  }
+
+  async function resetDemo() {
+    await fetch('/api/reset', { method: 'POST' });
+    await refreshDashboard();
+  }
+
+  async function refreshDashboard() {
+    const res = await fetch('/api/dashboard-data');
+    const data = await res.json();
+    latestData = data;
+
+    document.getElementById('stat-total').innerText = data.stats.total_events;
+    document.getElementById('stat-crit').innerText = data.stats.critical_alerts;
+    const pEl = document.getElementById('stat-potraz');
+    if (data.stats.potraz_24h_flag) {
+      pEl.innerText = "ACTION REQUIRED";
+      pEl.style.color = "var(--danger)";
+    } else {
+      pEl.innerText = "COMPLIANT";
+      pEl.style.color = "var(--accent)";
+    }
+
+    // Render Log Feed
+    const feed = document.getElementById('log-feed');
+    feed.innerHTML = data.logs.map(l => `
+      <div class="log-item ${l.severity}">
+        <div class="log-meta">
+          <span><strong>${l.severity}</strong> &bull; AI Risk Score: ${l.anomaly_score}%</span>
+          <span>${l.timestamp}</span>
+        </div>
+        <div style="font-weight:600; margin-bottom:3px;">${l.source_node} &rarr; ${l.target_node} (${l.event_type})</div>
+        <div style="color:#93c5fd; font-size:12px; margin-bottom:4px;">MITRE: ${l.mitre_tactic} | ${l.mitre_technique}</div>
+        <div style="color:var(--muted); font-size:12px;">${l.description}</div>
+      </div>
+    `).join('');
+
+    // Render vis-network Graph
+    const nodes = new vis.DataSet(data.nodes.map(n => ({
+      id: n.id,
+      label: `${n.label}\n[Risk: ${n.risk}%]`,
+      shape: 'box',
+      margin: 10,
+      font: { color: '#ffffff', size: 13 },
+      color: {
+        background: n.severity === 'CRITICAL' ? '#7f1d1d' : (n.severity === 'HIGH' ? '#78350f' : '#1e293b'),
+        border: n.severity === 'CRITICAL' ? '#ef4444' : (n.severity === 'HIGH' ? '#f59e0b' : '#10b981')
+      }
+    })));
+
+    const edges = new vis.DataSet(data.edges.map(e => ({
+      from: e.from,
+      to: e.to,
+      label: e.label,
+      arrows: 'to',
+      font: { color: '#cbd5e1', size: 11, strokeWidth: 0 },
+      color: { color: e.severity === 'CRITICAL' ? '#ef4444' : '#38bdf8' }
+    })));
+
+    new vis.Network(document.getElementById('network-graph'), { nodes, edges }, {
+      physics: { stabilization: true, barnesHut: { gravitationalConstant: -4000 } }
+    });
+  }
+
+  function openBreachReport() {
+    if (!latestData || latestData.logs.length === 0) {
+      alert("Simulate an incident first to generate a statutory breach report.");
+      return;
+    }
+    const criticals = latestData.logs.filter(l => l.severity === 'CRITICAL' || l.severity === 'HIGH');
+    const summary = criticals.map(c =>
+      `- [${c.timestamp}] ${c.source_node} -> ${c.target_node} | ${c.mitre_technique} (Risk: ${c.anomaly_score}%)`
+    ).join('\n');
+
+    document.getElementById('report-text').innerText =
+`TO: POTRAZ Data Protection Authority & zwCIRT Incident Response Team
+STATUTORY BASIS: Cyber and Data Protection Act [Chapter 12:07] - SI 155 of 2024 (24-Hour Notice)
+GENERATED BY: ZimShield AI Sovereign SOC Engine
+
+1. INCIDENT STATUS: ${criticals.length > 0 ? 'CRITICAL SECURITY BREACH DETECTED' : 'NO BREACH DETECTED'}
+2. AFFECTED INFRASTRUCTURE NODES: ${[...new Set(criticals.map(c => c.target_node))].join(', ') || 'None'}
+3. CORRELATED ATTACK CHAIN (MITRE ATT&CK):
+${summary || 'No high-risk anomalies recorded.'}
+
+4. RECOMMENDED IMMEDIATE CONTAINMENT:
+- Isolate compromised endpoints from the Ministry core VLAN immediately.
+- Revoke active session tokens and enforce mandatory credential rotation.
+- Preserve volatile forensic logs for zwCIRT investigation.`;
+
+    document.getElementById('report-modal').style.display = 'flex';
+  }
+
+  refreshDashboard();
+</script>
+</body>
+</html>
